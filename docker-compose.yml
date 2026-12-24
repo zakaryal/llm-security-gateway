@@ -1,0 +1,87 @@
+# LLM Security Gateway — full local stack.
+#
+#   docker compose up --build
+#   frontend  http://localhost:5173   (login via Keycloak demo users, see README)
+#   gateway   http://localhost:8000   (/health, /docs)
+#   keycloak  http://localhost:8080   (admin console)
+#   postgres  localhost:5432
+#
+# All ports bind to 127.0.0.1 only. Passwords below have DEMO defaults
+# for zero-setup local evaluation — they are labelled demo values, not
+# secrets. Override every one of them via environment before running
+# this anywhere beyond your own machine.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: gateway
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-demo-postgres-password-change-me}"
+      POSTGRES_DB: gateway
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gateway -d gateway"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: "${KEYCLOAK_ADMIN_PASSWORD:-demo-keycloak-admin-change-me}"
+      KC_HOSTNAME: http://localhost:8080
+      KC_HTTP_ENABLED: "true"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./keycloak/llm-gateway-realm.json:/opt/keycloak/data/import/llm-gateway-realm.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 6
+
+  gateway:
+    build: .
+    environment:
+      AUTH_MODE: oidc
+      # Token issuer as the browser sees it; JWKS fetched over the
+      # internal Compose network.
+      OIDC_ISSUER: http://localhost:8080/realms/llm-gateway
+      OIDC_AUDIENCE: llm-gateway-frontend
+      OIDC_JWKS_URL: http://keycloak:8080/realms/llm-gateway/protocol/openid-connect/certs
+      OIDC_CLIENT_ID: llm-gateway-frontend
+      DATABASE_URL: "postgresql+psycopg://gateway:${POSTGRES_PASSWORD:-demo-postgres-password-change-me}@postgres:5432/gateway"
+      LLM_PROVIDER: "${LLM_PROVIDER:-mock}"
+      LLM_PROVIDER_BASE_URL: "${LLM_PROVIDER_BASE_URL:-}"
+      LLM_PROVIDER_API_KEY: "${LLM_PROVIDER_API_KEY:-}"
+      LLM_PROVIDER_MODEL: "${LLM_PROVIDER_MODEL:-mock-llm}"
+      CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Browser runs on the host, so localhost is correct here.
+        VITE_API_BASE: http://localhost:8000
+        VITE_KEYCLOAK_URL: http://localhost:8080
+    ports:
+      - "127.0.0.1:5173:8080"
+    depends_on:
+      gateway:
+        condition: service_healthy
+
+volumes:
+  postgres-data:

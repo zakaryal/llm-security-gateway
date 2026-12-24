@@ -1,0 +1,38 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; }
+body { margin: 0; background: #0f141b; color: #e6edf3; }
+button { background: #1c2633; color: inherit; border: 1px solid #334155;
+  border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+button.primary { background: #2563eb; border-color: #2563eb; color: white; }
+button.active { background: #334155; }
+button:disabled { opacity: 0.5; cursor: default; }
+input, textarea { background: #111a24; color: inherit; border: 1px solid #334155;
+  border-radius: 8px; padding: 10px; }
+.layout header { display: flex; gap: 16px; align-items: center; flex-wrap: wrap;
+  padding: 14px 20px; border-bottom: 1px solid #223044; }
+.layout h1 { font-size: 18px; margin: 0; }
+.layout nav { display: flex; gap: 8px; }
+.roles { color: #94a3b8; font-size: 13px; margin-left: auto; }
+main { max-width: 960px; margin: 0 auto; padding: 20px; }
+.login { max-width: 480px; margin: 10vh auto; display: flex; flex-direction: column; gap: 12px; padding: 20px; }
+.hint { color: #94a3b8; font-size: 14px; }
+.error { color: #f87171; }
+.notice { color: #4ade80; }
+.messages { display: flex; flex-direction: column; gap: 10px; min-height: 300px; }
+.message { padding: 10px 14px; border-radius: 12px; max-width: 85%; }
+.message.user { background: #1d4ed8; align-self: flex-end; }
+.message.assistant { background: #1c2633; align-self: flex-start; }
+.message.system { background: #3f1d1d; align-self: center; }
+.message p { margin: 4px 0; white-space: pre-wrap; }
+.composer { display: flex; gap: 8px; margin-top: 16px; }
+.composer input { flex: 1; }
+.badge { font-size: 11px; font-weight: 700; text-transform: uppercase;
+  padding: 2px 8px; border-radius: 999px; background: #334155; }
+.badge.allow { background: #14532d; }
+.badge.block { background: #7f1d1d; }
+.badge.review { background: #713f12; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 8px; border-bottom: 1px solid #223044; vertical-align: top; }
+td.preview { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.policy { border: 1px solid #223044; border-radius: 12px; padding: 16px;
+  display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+.policy label { display: flex; gap: 10px; align-items: center; }
