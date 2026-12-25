@@ -53,7 +53,7 @@ services:
       # Token issuer as the browser sees it; JWKS fetched over the
       # internal Compose network.
       OIDC_ISSUER: http://localhost:8080/realms/llm-gateway
-      OIDC_AUDIENCE: llm-gateway-frontend
+      OIDC_AUDIENCE: llm-gateway-api
       OIDC_JWKS_URL: http://keycloak:8080/realms/llm-gateway/protocol/openid-connect/certs
       OIDC_CLIENT_ID: llm-gateway-frontend
       DATABASE_URL: "postgresql+psycopg://gateway:${POSTGRES_PASSWORD:-demo-postgres-password-change-me}@postgres:5432/gateway"

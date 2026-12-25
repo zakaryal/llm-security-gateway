@@ -10,6 +10,7 @@ operator-supplied DEV_JWT_SECRET. See scripts/mint_dev_token.py.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import jwt
 from fastapi import HTTPException, Request
@@ -37,12 +38,29 @@ def _extract_roles(claims: dict, client_id: str) -> set[str]:
     return {str(r).lower() for r in roles} & KNOWN_ROLES
 
 
+@lru_cache(maxsize=8)
+def _jwks_client(jwks_url: str) -> jwt.PyJWKClient:
+    """One cached JWKS client per URL. PyJWKClient caches keys
+    internally; constructing one per request (the previous code)
+    meant every forged RS256 token triggered a fresh JWKS fetch."""
+    return jwt.PyJWKClient(jwks_url)
+
+
 def _identity_from_claims(claims: dict, client_id: str) -> Identity:
     return Identity(
         user_id=str(claims.get("sub", "")),
         username=str(claims.get("preferred_username") or claims.get("name") or ""),
         roles=_extract_roles(claims, client_id),
     )
+
+
+def _require_roles(identity: Identity) -> Identity:
+    """A token with no gateway role grants nothing. This also closes
+    the ID-token path: ID tokens carry no realm roles (and, with the
+    separate llm-gateway-api audience, fail audience checks first)."""
+    if not identity.roles:
+        raise HTTPException(403, "Token carries no gateway role")
+    return identity
 
 
 def verify_token(token: str, settings) -> Identity:
@@ -62,13 +80,14 @@ def verify_token(token: str, settings) -> Identity:
                                 options={"verify_aud": False})
         except jwt.PyJWTError:
             raise HTTPException(401, "Invalid or expired token")
-        return _identity_from_claims(claims, settings.oidc_client_id)
+        return _require_roles(
+            _identity_from_claims(claims, settings.oidc_client_id))
 
     # OIDC mode: asymmetric algorithms only, checked before JWKS fetch.
     if alg not in {"RS256", "ES256"}:
         raise HTTPException(401, "Invalid token")
     try:
-        signing_key = jwt.PyJWKClient(settings.oidc_jwks_url).get_signing_key_from_jwt(token)
+        signing_key = _jwks_client(settings.oidc_jwks_url).get_signing_key_from_jwt(token)
         claims = jwt.decode(
             token, signing_key.key, algorithms=["RS256", "ES256"],
             audience=settings.oidc_audience, issuer=settings.oidc_issuer)
@@ -76,7 +95,8 @@ def verify_token(token: str, settings) -> Identity:
         raise
     except Exception:
         raise HTTPException(401, "Invalid or expired token")
-    return _identity_from_claims(claims, settings.oidc_client_id)
+    return _require_roles(
+        _identity_from_claims(claims, settings.oidc_client_id))
 
 
 def get_identity(request: Request) -> Identity:
