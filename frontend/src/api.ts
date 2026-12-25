@@ -33,6 +33,8 @@ export interface AuditEvent {
   dlp_output_types: string[];
   redacted_preview: string;
   latency_ms: number;
+  status: string;
+  event_type: string;
 }
 
 export interface Policy {
@@ -42,7 +44,6 @@ export interface Policy {
   review_threshold: number;
   redact_pii: boolean;
   block_on_secret: boolean;
-  enabled: boolean;
 }
 
 async function request(path: string, init: RequestInit = {}): Promise<Response> {

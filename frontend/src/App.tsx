@@ -172,7 +172,6 @@ function Policies({ isAdmin }: { isAdmin: boolean }) {
         review_threshold: policy.review_threshold,
         redact_pii: policy.redact_pii,
         block_on_secret: policy.block_on_secret,
-        enabled: policy.enabled,
       });
       setPolicies((all) => all.map((p) => (p.name === saved.name ? saved : p)));
       setNotice(`Policy ${saved.name} saved.`);

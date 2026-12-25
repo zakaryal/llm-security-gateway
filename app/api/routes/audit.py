@@ -28,7 +28,10 @@ def _to_out(event: AuditEvent) -> AuditEventOut:
         dlp_output_types=json.loads(event.dlp_output_types or "[]"),
         redacted_preview=event.redacted_preview,
         response_preview=event.response_preview,
-        latency_ms=event.latency_ms)
+        latency_ms=event.latency_ms,
+        status=event.status or "completed",
+        event_type=event.event_type or "chat",
+        details=json.loads(event.details or "{}"))
 
 
 @router.get("/api/audit", response_model=list[AuditEventOut])

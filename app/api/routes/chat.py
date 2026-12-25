@@ -8,6 +8,7 @@ from app.models.schemas import ChatRequest, ChatResponse
 from app.providers.llm_provider import ProviderError
 from app.security.authentication import Identity
 from app.security.authorization import require_role
+from app.services.gateway_service import InvalidMessageError
 
 router = APIRouter(tags=["chat"])
 
@@ -18,7 +19,9 @@ def chat(payload: ChatRequest, request: Request,
     session = request.app.state.session_factory()
     try:
         result = request.app.state.gateway.handle_chat(
-            session, identity, payload.message, payload.model)
+            session, identity, payload.message)
+    except InvalidMessageError as exc:
+        raise HTTPException(422, str(exc))
     except ProviderError as exc:
         raise HTTPException(502, str(exc))
     finally:

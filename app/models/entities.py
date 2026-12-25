@@ -26,13 +26,19 @@ class Policy(Base):
     redact_pii: Mapped[bool] = mapped_column(Boolean, default=True)
     # Secrets (API keys, payment cards, IBANs) block instead of redact.
     block_on_secret: Mapped[bool] = mapped_column(Boolean, default=True)
-    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 
 
 class AuditEvent(Base):
-    """One row per chat request. Stores redacted previews only — raw
-    sensitive prompts are never written here or to normal logs."""
+    """One row per chat request (plus policy-change events). Stores
+    redacted previews only — raw sensitive prompts are never written
+    here or to normal logs.
+
+    Audit integrity: the row is inserted with status="pending" BEFORE
+    any provider call and updated to "completed"/"error" afterwards.
+    A provider failure, a database-hostile payload or a crash can
+    therefore never produce a served request with no audit record —
+    at worst a visibly unfinished "pending" row remains."""
 
     __tablename__ = "audit_events"
 
@@ -44,7 +50,10 @@ class AuditEvent(Base):
     roles: Mapped[str] = mapped_column(String(256), default="")  # comma-joined
     provider: Mapped[str] = mapped_column(String(64), default="")
     model: Mapped[str] = mapped_column(String(128), default="")
-    decision: Mapped[str] = mapped_column(String(16), index=True)  # allow|block|review
+    decision: Mapped[str] = mapped_column(String(16), index=True)  # allow|block|review|error|rejected|policy_update
+    status: Mapped[str] = mapped_column(String(16), default="completed", index=True)  # pending|completed|error
+    event_type: Mapped[str] = mapped_column(String(32), default="chat", index=True)  # chat|policy_update
+    details: Mapped[str] = mapped_column(Text, default="{}")  # JSON: policy old->new, error type, ...
     category: Mapped[str] = mapped_column(String(64), default="none", index=True)
     policy_applied: Mapped[str] = mapped_column(String(64), default="default")
     detection_score: Mapped[int] = mapped_column(Integer, default=0)

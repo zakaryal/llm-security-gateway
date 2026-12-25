@@ -1,12 +1,16 @@
 """API request/response schemas."""
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ChatRequest(BaseModel):
+    # The server decides provider/model; clients cannot nominate a model
+    # (a client-sent model name was previously logged in the audit trail
+    # even though a different model actually served the request).
+    model_config = ConfigDict(extra="forbid")
+
     message: str = Field(min_length=1, max_length=8000)
-    model: str | None = None
 
 
 class ChatResponse(BaseModel):
@@ -30,16 +34,27 @@ class PolicyOut(BaseModel):
     review_threshold: int
     redact_pii: bool
     block_on_secret: bool
-    enabled: bool
 
 
 class PolicyUpdate(BaseModel):
-    description: str | None = None
+    """Partial policy update. Omitted fields keep their value; an
+    explicit null is a client error (422), never silently applied —
+    null thresholds previously reached the database and 500'd."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    description: str | None = Field(default=None, max_length=500)
     block_threshold: int | None = Field(default=None, ge=1, le=100)
     review_threshold: int | None = Field(default=None, ge=0, le=100)
     redact_pii: bool | None = None
     block_on_secret: bool | None = None
-    enabled: bool | None = None
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _reject_nulls(cls, value):
+        if value is None:
+            raise ValueError("null is not an accepted value; omit the field instead")
+        return value
 
 
 class AuditEventOut(BaseModel):
@@ -61,3 +76,9 @@ class AuditEventOut(BaseModel):
     redacted_preview: str
     response_preview: str
     latency_ms: float
+    # pending | completed | error — a row is written as "pending"
+    # before any provider call and finalised afterwards, so a crash
+    # or provider failure can never erase the audit record.
+    status: str = "completed"
+    event_type: str = "chat"  # chat | policy_update
+    details: dict = {}
