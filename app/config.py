@@ -35,6 +35,8 @@ class Settings:
     provider_model: str = "mock-llm"
     cors_origins: tuple[str, ...] = ("http://localhost:5173", "http://127.0.0.1:5173")
     presidio_enabled: bool = True
+    # Person names are not redacted by default (see app/security/dlp.py).
+    dlp_redact_person_names: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -55,6 +57,9 @@ class Settings:
             or ("http://localhost:5173", "http://127.0.0.1:5173"),
             presidio_enabled=os.getenv("PRESIDIO_ENABLED", "true").strip().lower()
             not in {"0", "false", "no"},
+            dlp_redact_person_names=os.getenv(
+                "DLP_REDACT_PERSON_NAMES", "false").strip().lower()
+            in {"1", "true", "yes"},
         )
 
     def validate(self) -> None:

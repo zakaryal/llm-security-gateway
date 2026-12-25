@@ -4,7 +4,11 @@ in incoming requests AND outgoing provider responses.
 Primary engine: Microsoft Presidio (presidio-analyzer +
 presidio-anonymizer, declared in requirements.txt) with custom
 recognizers for API keys / IBAN / payment cards on top of its
-built-in EMAIL_ADDRESS, PHONE_NUMBER and PERSON recognizers.
+built-in EMAIL_ADDRESS and PHONE_NUMBER recognizers. Person names
+are NOT redacted by default: NER cannot tell "Albert Einstein"
+(public knowledge, ordinary question) from a private individual,
+and redacting every name breaks normal use. Set
+DLP_REDACT_PERSON_NAMES=true to opt in.
 
 Fallback: if Presidio or its spaCy model is unavailable in the
 environment, a documented regex recognizer set (checksum-validated
@@ -54,31 +58,82 @@ def _iban_ok(value: str) -> bool:
 
 
 # ---------------------------------------------------------------- fallback
+# Words that follow "password:" in ordinary prose, not secrets.
+_NON_SECRET_WORDS = {
+    "required", "optional", "policy", "policies", "manager", "reset",
+    "change", "changed", "expires", "expired", "length", "strength",
+    "field", "fields", "must", "should", "cannot", "incorrect",
+    "invalid", "authentication", "protection", "recovery", "hint",
+}
+
+
+def _looks_like_secret(value: str) -> bool:
+    """Plausible secret shape: long, or mixed letters+digits/symbols.
+    Rejects dictionary words like "required" in
+    "password: required or optional?" (external-review false positive)."""
+    if value.lower() in _NON_SECRET_WORDS:
+        return False
+    if len(value) >= 12:
+        return True
+    has_digit = any(c.isdigit() for c in value)
+    has_letter = any(c.isalpha() for c in value)
+    has_symbol = any(not c.isalnum() for c in value)
+    return has_letter and (has_digit or has_symbol)
+
+
 _FALLBACK_PATTERNS: list[tuple[str, re.Pattern, object]] = [
     ("API_KEY", re.compile(
         r"\b(sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16}"
         r"|xox[baprs]-[A-Za-z0-9-]{10,})\b"), None),
+    # GitHub fine-grained PATs and OAuth/app tokens.
     ("API_KEY", re.compile(
-        r"(?i)\b(api[_-]?key|secret|password|token)\s*[:=]\s*['\"]?([A-Za-z0-9_\-./+]{8,})"), "group2"),
+        r"\b(github_pat_[A-Za-z0-9_]{20,}|gh[opusr]_[A-Za-z0-9]{20,})\b"), None),
+    # Stripe secret/restricted keys (live and test).
+    ("API_KEY", re.compile(r"\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}\b"), None),
+    ("PRIVATE_KEY", re.compile(
+        r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----"
+        r"(?:[\s\S]{0,4000}?-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----)?"), None),
+    ("JWT", re.compile(
+        r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"), None),
+    ("API_KEY", re.compile(
+        r"(?i)\b(api[_-]?key|secret|password|token)\s*[:=]\s*['\"]?([A-Za-z0-9_\-./+]{8,})"), "secret_value"),
     ("EMAIL_ADDRESS", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), None),
     ("IBAN", re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,3})?\b"), "iban"),
+    # Moroccan RIB: 24 digits. Contiguous form, or grouped form only
+    # with explicit RIB/account context (grouped digit strings are
+    # otherwise too ambiguous). Check digits are not validated.
+    ("MOROCCAN_RIB", re.compile(r"\b\d{24}\b"), None),
+    ("MOROCCAN_RIB", re.compile(
+        r"(?i)\b(?:rib|compte bancaire|bank account)\b[^0-9]{0,15}"
+        r"((?:\d{4}[ ]?){5}\d{4})"), "group1_digits24"),
+    # Moroccan CIN: 1-2 letters + 5-6 digits, only with explicit
+    # identity-card context — the bare shape matches too many codes.
+    ("MOROCCAN_CIN", re.compile(
+        r"(?i)\b(?:cin|carte d'identit[e\u00e9](?: nationale)?|national id)"
+        r"\b[^A-Za-z0-9]{0,10}([A-Z]{1,2}\d{5,6})\b"), "group1"),
     ("CREDIT_CARD", re.compile(r"\b(?:\d[ -]?){13,19}\b"), "luhn"),
     ("PHONE_NUMBER", re.compile(
         r"(?:\+\d{1,3}[ .-]?)?(?:\(?\d{2,4}\)?[ .-]?){2,4}\d{2,4}\b"), "phone"),
-    ("PERSON", re.compile(
-        r"(?i)\b(?:my name is|i am|je m'appelle|je suis)\s+"
-        r"([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})"), "group1"),
 ]
 
+_PERSON_PATTERN = ("PERSON", re.compile(
+    r"(?i)\b(?:my name is|i am|je m'appelle|je suis)\s+"
+    r"([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})"), "group1")
 
-def _fallback_findings(text: str) -> list[Finding]:
+
+def _fallback_findings(text: str, redact_person_names: bool = False) -> list[Finding]:
     findings: list[Finding] = []
-    for entity, pattern, check in _FALLBACK_PATTERNS:
+    patterns = _FALLBACK_PATTERNS + ([_PERSON_PATTERN] if redact_person_names else [])
+    for entity, pattern, check in patterns:
         for match in pattern.finditer(text):
             start, end, value = match.start(), match.end(), match.group(0)
-            if check in ("group1", "group2"):
-                group = 1 if check == "group1" else 2
+            if check in ("group1", "group2", "secret_value", "group1_digits24"):
+                group = 1 if check.startswith("group1") else 2
                 start, end, value = match.start(group), match.end(group), match.group(group)
+                if check == "secret_value" and not _looks_like_secret(value):
+                    continue
+                if check == "group1_digits24" and len(re.sub(r"\D", "", value)) != 24:
+                    continue
             elif check == "luhn":
                 digits = re.sub(r"\D", "", value)
                 if not (13 <= len(digits) <= 19 and _luhn_ok(digits)):
@@ -139,17 +194,21 @@ def _build_presidio():
             Pattern("openai_style", r"\bsk-[A-Za-z0-9_-]{16,}\b", 0.95),
             Pattern("github_token", r"\bghp_[A-Za-z0-9]{20,}\b", 0.95),
             Pattern("aws_access_key", r"\bAKIA[A-Z0-9]{16}\b", 0.95),
+            Pattern("github_fine_grained_pat", r"\bgithub_pat_[A-Za-z0-9_]{20,}\b", 0.95),
+            Pattern("stripe_key", r"\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}\b", 0.95),
         ]))
     return analyzer, AnonymizerEngine()
 
 
-_PRESIDIO_ENTITIES = ["EMAIL_ADDRESS", "PHONE_NUMBER", "PERSON",
+_PRESIDIO_ENTITIES = ["EMAIL_ADDRESS", "PHONE_NUMBER",
                       "CREDIT_CARD", "IBAN_CODE", "API_KEY"]
 _ENTITY_ALIASES = {"IBAN_CODE": "IBAN"}
 
 
 class DLPEngine:
-    def __init__(self, presidio_enabled: bool = True):
+    def __init__(self, presidio_enabled: bool = True,
+                 redact_person_names: bool = False):
+        self.redact_person_names = redact_person_names
         self._analyzer = None
         self._anonymizer = None
         self.engine_name = "fallback-regex"
@@ -163,11 +222,13 @@ class DLPEngine:
                     "fallback recognizers.", type(exc).__name__, exc)
 
     def analyse(self, text: str) -> list[Finding]:
-        findings = _fallback_findings(text)
+        findings = _fallback_findings(text, self.redact_person_names)
         if self._analyzer is not None:
             try:
+                entities = _PRESIDIO_ENTITIES + (
+                    ["PERSON"] if self.redact_person_names else [])
                 results = self._analyzer.analyze(
-                    text=text, language="en", entities=_PRESIDIO_ENTITIES)
+                    text=text, language="en", entities=entities)
                 for r in results:
                     entity = _ENTITY_ALIASES.get(r.entity_type, r.entity_type)
                     if entity == "CREDIT_CARD" and not _luhn_ok(

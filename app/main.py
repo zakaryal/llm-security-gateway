@@ -37,7 +37,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     finally:
         session.close()
 
-    dlp_engine = DLPEngine(presidio_enabled=settings.presidio_enabled)
+    dlp_engine = DLPEngine(presidio_enabled=settings.presidio_enabled,
+                           redact_person_names=settings.dlp_redact_person_names)
     provider = build_provider(settings)
 
     app = FastAPI(title="LLM Security Gateway", version="1.0.0")

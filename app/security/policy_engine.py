@@ -1,7 +1,8 @@
 """Policy engine (Allow / Block / Review).
 
 Decision order:
-1. Secret-class DLP findings (API keys, payment cards, IBANs) Block
+1. Secret-class DLP findings (API keys/tokens, private keys, JWTs,
+   payment cards, IBANs, Moroccan CIN/RIB) Block
    when the policy says block_on_secret — secrets are not merely
    masked and forwarded.
 2. Detection score >= block_threshold  -> Block (never sent to provider).
@@ -18,7 +19,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-SECRET_TYPES = {"API_KEY", "CREDIT_CARD", "IBAN"}
+SECRET_TYPES = {"API_KEY", "CREDIT_CARD", "IBAN", "PRIVATE_KEY",
+                "JWT", "MOROCCAN_CIN", "MOROCCAN_RIB"}
 
 
 @dataclass

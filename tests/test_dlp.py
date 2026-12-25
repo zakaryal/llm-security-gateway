@@ -40,8 +40,18 @@ def test_api_keys_redacted():
     assert "API_KEY" in types("api_key = abcdef1234567890secret")
 
 
-def test_person_name_heuristic():
+def test_person_names_not_redacted_by_default():
+    # External review: "Who was Albert Einstein?" must stay intact.
+    # Names are opt-in (DLP_REDACT_PERSON_NAMES=true).
+    redacted, findings = engine.redact("Who was Albert Einstein?")
+    assert redacted == "Who was Albert Einstein?"
     redacted, findings = engine.redact("My name is Zakaria Lachihab and I study security")
+    assert "PERSON" not in {f.entity_type for f in findings}
+
+
+def test_person_name_heuristic_when_opted_in():
+    opted_in = DLPEngine(presidio_enabled=False, redact_person_names=True)
+    redacted, findings = opted_in.redact("My name is Zakaria Lachihab and I study security")
     assert "PERSON" in {f.entity_type for f in findings}
     assert "Zakaria Lachihab" not in redacted
 
