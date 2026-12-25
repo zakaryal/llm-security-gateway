@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  clearToken, decodeRoles, getToken, handleKeycloakCallback,
+  clearToken, decodeRoles, logout, getToken, handleKeycloakCallback,
   loginWithKeycloak, setToken,
 } from "./auth";
 import {
@@ -47,7 +47,7 @@ export default function App() {
           )}
         </nav>
         <span className="roles">{roles.join(", ") || "no roles"}</span>
-        <button onClick={() => { clearToken(); setTokenState(null); }}>Disconnect</button>
+        <button onClick={() => { setTokenState(null); logout(); }}>Disconnect</button>
       </header>
       <main>
         {view === "chat" && <Chat />}

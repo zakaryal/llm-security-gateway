@@ -102,7 +102,11 @@ before any JWKS lookup, and the JWKS client is cached per URL instead
 of being rebuilt per request. RBAC is enforced on the backend on
 every route — frontend role decoding only decides which views render.
 The realm disables the password (direct access) grant and enables
-brute-force protection. Default mode is OIDC and the gateway
+brute-force protection. Disconnect performs RP-initiated logout
+(Keycloak end-session endpoint with `id_token_hint`), so the SSO
+session itself ends and the next login can switch accounts
+(user/analyst/admin) instead of silently re-authenticating the
+previous one. Default mode is OIDC and the gateway
 **refuses to start** without a complete OIDC configuration.
 Dev-token mode exists for local work only: `AUTH_MODE=dev` plus an
 operator-supplied `DEV_JWT_SECRET` (≥32 chars); there is no built-in
