@@ -1,0 +1,82 @@
+<!doctype html><html><head><meta charset="utf-8"><title>LLM Security Gateway — Admin</title><style>
+body{font-family:system-ui,sans-serif;background:#fff;color:#1a1a1a;max-width:900px;margin:48px auto;padding:0 24px;line-height:1.5}
+.top{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#666}
+.top button{background:none;border:1px solid #ccc;border-radius:6px;padding:5px 12px;cursor:pointer;font-size:13px}
+h1{font-size:32px;margin:28px 0 6px}
+.sub{color:#555;margin:0 0 20px}
+.stats{font-size:15px;margin:0 0 20px}
+.toolbar{margin-bottom:16px;font-size:14px}
+select{padding:6px;border:1px solid #ccc;border-radius:6px}
+.toolbar button{background:none;border:1px solid #ccc;border-radius:6px;padding:6px 14px;cursor:pointer;margin-left:8px}
+table{border-collapse:collapse;width:100%}
+td,th{border-bottom:1px solid #eee;padding:10px 8px;text-align:left;font-size:14px;vertical-align:top}
+th{color:#999;text-transform:uppercase;font-size:11px;letter-spacing:.5px}
+.badge{padding:3px 12px;border-radius:20px;font-weight:700;font-size:13px;white-space:nowrap}
+.ALLOW{background:#d9f2e2;color:#116b34}.MASK,.MASK_FLAG{background:#fdf0c2;color:#7a5c00}
+.FLAG_ALLOW{background:#fde3c8;color:#8a4b00}.BLOCK{background:#fbd9d9;color:#9b1c1c}
+footer{margin-top:48px;font-size:13px}footer a{color:#999}
+</style>
+<script src="http://localhost:8080/js/keycloak.js"></script></head><body>
+<div class="top"><span>LLM Security Gateway</span>
+<span><span id="who">…</span> <button onclick="kc ? kc.logout({redirectUri: location.origin}) : location.search=''">Disconnect</button></span></div>
+
+<h1>Admin — Audit Log</h1>
+<p class="sub">Security team only. Prompts stored masked. Users cannot open this page.</p>
+<p class="stats" id="stats"></p>
+
+<div class="toolbar">
+<select id="filter" onchange="render()">
+<option value="">All decisions</option><option>ALLOW</option><option>MASK</option>
+<option>FLAG_ALLOW</option><option>MASK_FLAG</option><option>BLOCK</option>
+</select><button onclick="exportCsv()">Export CSV</button>
+</div>
+<div id="out"></div>
+<footer><a href="/">← User chat</a></footer>
+<script>
+let kc, rows = [];
+const devRole = new URLSearchParams(location.search).get('dev');
+async function auth(){
+  if(devRole){
+    document.getElementById('who').textContent = 'dev-' + devRole + ' (' + devRole + ')';
+    return;
+  }
+  kc = new Keycloak({url:'http://localhost:8080', realm:'llm-gateway', clientId:'llm-gateway-web'});
+  await kc.init({onLoad:'login-required', pkceMethod:'S256'});
+  document.getElementById('who').textContent = (kc.tokenParsed?.preferred_username||'') + ' (' + (kc.realmAccess?.roles||[]).join(', ') + ')';
+}
+async function authHeaders(){
+  if(devRole) return {'x-dev-role': devRole};
+  await kc.updateToken(30); return {'Authorization':'Bearer '+kc.token};
+}
+function esc(s){ const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+function render(){
+  const f = document.getElementById('filter').value;
+  const shown = rows.filter(x => !f || x.decision === f);
+  document.getElementById('out').innerHTML =
+    '<table><tr><th>Time</th><th>Role</th><th>Decision</th><th>Masked prompt</th></tr>' +
+    shown.map(x=>`<tr><td>${esc(x.created_at.replace('T',' ').slice(0,19))}</td><td>${esc(x.user_role)}</td>` +
+      `<td><span class="badge ${esc(x.decision)}">${esc(x.decision)}</span></td>` +
+      `<td>${esc(x.masked_prompt)}</td></tr>`).join('') +
+    '</table>';
+}
+async function exportCsv(){
+  const r = await fetch('/api/audit/export?format=csv', {headers: await authHeaders()});
+  if(!r.ok){ alert('Export forbidden: admin role required.'); return; }
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement('a'); a.href = url; a.download = 'audit-export.csv'; a.click();
+  URL.revokeObjectURL(url);
+}
+
+(async()=>{ await auth();
+  const r = await fetch('/api/audit', {headers: await authHeaders()});
+  if(!r.ok){ document.getElementById('out').textContent = 'Forbidden: admin role required (enforced by backend).'; return; }
+  rows = await r.json();
+  render();
+  const m = await fetch('/api/metrics', {headers: await authHeaders()});
+  if(m.ok){
+    const d = await m.json();
+    document.getElementById('stats').textContent =
+      'Total ' + d.total + ' · Blocked ' + d.blocked_percent + '% · Masked ' + d.masked_count;
+  }
+})();
+</script></body></html>
