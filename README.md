@@ -4,6 +4,25 @@ Flow: Login -> input DLP check -> prompt injection check -> allow / mask / block
 
 Modular monolith: one FastAPI app, no own LLM, no trained ML classifier, no billing, no multi-tenancy.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    U[Employee chat / internal app] --> KC[Keycloak OIDC<br/>user / admin roles]
+    KC --> GW[FastAPI gateway]
+    GW --> DLP[Input DLP mask]
+    DLP --> INJ[Injection score<br/>block >=70, flag >=40]
+    INJ -->|allow/mask| LLM[LLM API or mock]
+    LLM --> OUT[Output DLP]
+    OUT --> U
+    GW --> AUD[(SQLite audit<br/>masked only)]
+    AUD --> SOC[Admin audit / SIEM export]
+    CI[GitHub Actions DevSecOps<br/>Semgrep gitleaks pip-audit<br/>Checkov Trivy gate SBOM] -. protects .-> GW
+```
+
+Diagram file: [`docs/architecture.svg`](docs/architecture.svg) (diagram, not a screenshot).
+Short demonstration: [`DEMO.md`](DEMO.md) — 2-minute walkthrough.
+
 ## Screenshots
 
 **User — employee chat.** Personal data is masked before the prompt reaches the LLM (`[EMAIL]`, `[CIN]`):
@@ -170,3 +189,41 @@ keycloak/realm.json  realm, roles, client, demo users
 tests/             37 cases + 8 feature checks + runner
 docker-compose.yml Keycloak + app
 ```
+
+## DevSecOps pipeline
+
+This gateway ships with its own security pipeline (`.github/workflows/devsecops.yml`).
+Every push runs, in parallel where possible:
+
+| Stage | Tool | What it catches |
+| --- | --- | --- |
+| Tests | `python tests/run_tests.py` + gate tests | Broken DLP/injection/auth logic |
+| SAST | Semgrep (`p/python`, `p/security-audit`) | Unsafe code patterns |
+| Secrets | gitleaks | Committed API keys/passwords |
+| Dependencies | pip-audit on `requirements.txt` | Known CVEs in pinned packages |
+| IaC | Checkov on `terraform/` | Insecure cloud config (public/unencrypted storage) |
+| Image | Docker build + Trivy scan | CVEs in the gateway image |
+| Gate | `policy/gate.py` | **Build fails on HIGH/CRITICAL findings** |
+| SBOM | Trivy CycloneDX artifact | Inventory of everything in the image |
+
+Flow: commit -> tests/SAST/secrets/deps/IaC -> build image -> Trivy -> gate -> SBOM + reports artifact.
+
+`terraform/` is a secure S3 baseline (private, KMS-encrypted, versioned, public access blocked)
+for storing audit exports. Honest limits: image signing and DefectDojo are v2, not built;
+scanners are a measurable baseline, not a guarantee.
+
+
+## Limitations and security decisions
+
+**Limitations:** regex DLP + weighted injection rules are a baseline, not
+guaranteed prevention; paraphrase/obfuscation can evade. Single instance:
+SQLite audit, in-memory rate limit (Postgres/Redis to scale). No RAG, no
+tools/actions, no factuality check. Mock LLM by default; real-LLM behaviour
+depends on the configured provider. Image signing / DefectDojo are v2, not built.
+
+**Security decisions:** backend role enforcement (hiding UI is not a control);
+audit stores masked prompts only, never raw secrets; blocked prompts never
+reach the LLM; service API key is user-role only, never admin; secrets only
+in `.env`; demo users/passwords are public and must be changed before real
+use; thresholds are env policy so tuning needs no code change; DevSecOps gate
+fails the build on HIGH/CRITICAL scanner findings.
